@@ -4,9 +4,9 @@ A robust SQL-based automation tool for **synchronizing and sharing assets** acro
 
 ---
 
-### ✅ Tested Immich version: **v3.1.0**
+### ✅ Tested Immich version: **v3.2.2**
 
-Minimum supported version: **v3.0.0**.
+Minimum supported version: **v3.2.0**.
 
 ---
 
@@ -108,6 +108,16 @@ docker exec -i immich_postgres psql --dbname=immich --username=postgres < ./immi
 ```
 
 Always check the **tested version** listed at the top before applying updates.
+
+### ⬆️ Upgrading Immich from v3.1 to v3.2
+
+Immich v3.2 changes how people are stored, and two of the old triggers break its database migration (the server keeps restarting with `record "old" has no field "personId"`). Drop them **before** upgrading Immich:
+
+```bash
+docker exec -i immich_postgres psql --dbname=immich --username=postgres -c 'drop trigger if exists trigger_sync_asset_face on public.asset_face; drop trigger if exists trigger_update_linked_person on public.person;'
+```
+
+Then upgrade Immich, wait for it to start, and run `immich_update_linked_trigger.sql` as shown above.
 
 ---
 

@@ -487,14 +487,14 @@ AS $$
 DECLARE
     f_cluster UUID;
 BEGIN
-	IF EXISTS (SELECT 1 FROM linked.asset_face WHERE person_id = new.id and base_owner is true) THEN
-		SELECT face_cluster INTO f_cluster FROM linked.asset_face WHERE person_id = new.id limit 1;
+	IF EXISTS (SELECT 1 FROM linked.asset_face WHERE person_id = new."personGroupId" and base_owner is true) THEN
+		SELECT face_cluster INTO f_cluster FROM linked.asset_face WHERE person_id = new."personGroupId" limit 1;
 		update public.person
 		set "name" = new."name",
 		"isHidden" = new."isHidden",
 		"birthDate" = new."birthDate",
 		color = new.color
-		where id in (select person_id from linked.asset_face where face_cluster = f_cluster and person_id != new.id);
+		where "personGroupId" in (select person_id from linked.asset_face where face_cluster = f_cluster and person_id != new."personGroupId");
 	END IF;
 	RETURN NULL;
 END;
@@ -513,10 +513,10 @@ CREATE OR REPLACE FUNCTION linked.sync_asset_face()
 RETURNS trigger
 AS $$
 BEGIN
-	IF EXISTS (SELECT 1 FROM linked.asset_face WHERE person_id = old."personId") and old."personId" != new."personId" THEN
+	IF EXISTS (SELECT 1 FROM linked.asset_face WHERE person_id = old."personGroupId") and old."personGroupId" != new."personGroupId" THEN
 		update linked.asset_face
-		set person_id = new."personId"
-		where person_id = old."personId";
+		set person_id = new."personGroupId"
+		where person_id = old."personGroupId";
 	END IF;
 	RETURN NULL;
 END;
@@ -595,7 +595,7 @@ BEGIN
 				where ls.base_owner is false),
 			update_asset_face as (
 				update public.asset_face as af
-				set "personId" = n.person_id,
+				set "personGroupId" = n.person_id,
 				"deletedAt" = t."deletedAt"
 				FROM final_asset_face m
 				inner JOIN public.asset_face t ON t.id = m.id
@@ -624,15 +624,21 @@ BEGIN
 			    coalesce(n.face_asset_id,n.id) as face_asset_id,
 			    to_jsonb(t) AS data
 			  FROM final_person m
-				inner JOIN public.person t ON t.id = m.id
+				inner JOIN public.person t ON t."personGroupId" = m.id and t."ownerId" = m.owner_id
 				inner JOIN final_person n ON m.asset_cluster = n.asset_cluster and m.face_cluster = n.face_cluster
 				where m.base_owner is true and n.base_owner is false),
+			insert_into_person_group as (
+				INSERT INTO public.person_group (id, "clusterGroupId")
+				SELECT j.new_id, u."clusterGroupId" FROM joined as j
+				inner join public."user" as u on u.id = j.owner_id
+				ON CONFLICT (id) DO NOTHING
+				RETURNING 1),
 			insert_into_person as (
 				INSERT INTO public.person
-				SELECT (jsonb_populate_record(NULL::public.person, data || jsonb_build_object('id', to_jsonb(new_id),
+				SELECT (jsonb_populate_record(NULL::public.person, data || jsonb_build_object('personGroupId', to_jsonb(new_id),
 			  								'ownerId', to_jsonb(owner_id),
 			  								'faceAssetId', to_jsonb(face_asset_id)))).* FROM joined
-				ON CONFLICT (id) DO NOTHING
+				ON CONFLICT ("ownerId", "personGroupId") DO NOTHING
 				RETURNING 1),
 			--- link face to preson
 			update_face_to_person as (update linked.asset_face as a
@@ -642,7 +648,7 @@ BEGIN
 				RETURNING 1)
 			--- update person_id in asset_face
 			update public.asset_face as a
-			set "personId" = fp.id
+			set "personGroupId" = fp.id
 			from final_person as fp
 			where a.id = fp.face_asset_id;
 		END IF;
@@ -1019,7 +1025,7 @@ AS $$
 BEGIN
 	IF exists (select 1 from public.asset_face where "assetId" = new.id) and new.base_owner is true THEN
 		with base as (select la.asset_cluster, uuid_generate_v4() as face_cluster, la.owner_id, la.base_owner, 
-				la.id as asset_id, af."personId" as person_id, af.id
+				la.id as asset_id, af."personGroupId" as person_id, af.id
 			from linked.asset as la
 			left join public.asset_face as af on la.id = af."assetId"
 			where la.id = new.id),
@@ -1048,7 +1054,7 @@ BEGIN
 			where m.base_owner is true and n.base_owner is false),
 		insert_asset_face as (INSERT INTO public.asset_face
 			SELECT (jsonb_populate_record(NULL::public.asset_face, data || jsonb_build_object('id', to_jsonb(new_id),
-											'personId', to_jsonb(person_id),
+											'personGroupId', to_jsonb(person_id),
 			  								'assetId', to_jsonb(asset_id)))).* FROM joined
 			ON CONFLICT (id) DO NOTHING
 			RETURNING 1),
